@@ -1,0 +1,73 @@
+name: Swarms 2245 failure comparison
+
+on:
+  push:
+    branches: [validation/swarms-2245]
+    paths: ['.github/workflows/swarms-2245-failure-comparison.yml']
+
+permissions:
+  contents: read
+
+env:
+  LITELLM_LOCAL_MODEL_COST_MAP: "True"
+  WORKSPACE_DIR: "${{ github.workspace }}/agent_workspace"
+  SWARMS_TELEMETRY_ON: "false"
+
+jobs:
+  compare:
+    name: ${{ matrix.source.name }} / ${{ matrix.scope }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        source:
+          - name: upstream
+            sha: ede948e304dfb78e97e84905600605a0b42ca733
+          - name: patch
+            sha: d3c02e46f5674ad630bab5bfbf4d528947c4ebb1
+        scope: [debate, structures, other]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.source.sha }}
+          persist-credentials: false
+      - name: Verify source
+        env:
+          EXPECTED_SHA: ${{ matrix.source.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git log -1 --format='%H %s'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10.22'
+      - name: Install matching dependencies
+        id: install
+        run: |
+          python -m pip install -r requirements.txt 'pytest==9.2.0' 'pytest-cov' 'ruff==0.2.1'
+          python -m pip install -e . --no-deps
+          python -m pip freeze
+      - name: Run the complete debate and formatter tests
+        if: matrix.scope == 'debate'
+        run: |
+          timeout --signal=INT --kill-after=20s 240s python -m pytest -vv -ra --tb=short \
+            tests/structs/test_one_on_one_debate.py tests/utils/test_history_output_formatter.py
+      - name: Run other structure tests
+        if: matrix.scope == 'structures'
+        run: |
+          timeout --signal=INT --kill-after=20s 540s python -m pytest -vv -ra --tb=short \
+            tests/structs --ignore=tests/structs/test_one_on_one_debate.py
+      - name: Run the main-feature suite with coverage
+        if: "!cancelled() && matrix.scope == 'other' && steps.install.outcome == 'success'"
+        run: |
+          timeout --signal=INT --kill-after=20s 150s python -m pytest -vv -ra --tb=short \
+            tests/test_main_features.py --cov=swarms --cov-report=term
+      - name: Run other framework tests
+        if: "!cancelled() && matrix.scope == 'other' && steps.install.outcome == 'success'"
+        run: |
+          timeout --signal=INT --kill-after=20s 480s python -m pytest -vv -ra --tb=short tests \
+            --ignore=tests/structs --ignore=tests/test_main_features.py \
+            --ignore=tests/utils/test_history_output_formatter.py
+      - name: Run repository-wide Ruff
+        if: "!cancelled() && matrix.scope == 'debate' && steps.install.outcome == 'success'"
+        run: ruff check .
