@@ -1,0 +1,50 @@
+name: Swarms 2245 upstream baseline comparison
+
+on:
+  push:
+    branches: [validation/swarms-2245]
+    paths: ['.github/workflows/swarms-2245-baseline.yml']
+
+permissions:
+  contents: read
+
+env:
+  LITELLM_LOCAL_MODEL_COST_MAP: "True"
+  WORKSPACE_DIR: "${{ github.workspace }}/agent_workspace"
+  SWARMS_TELEMETRY_ON: "false"
+
+jobs:
+  compare:
+    name: Python 3.10 fail-fast (${{ matrix.revision }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - revision: upstream
+            sha: ede948e304dfb78e97e84905600605a0b42ca733
+          - revision: candidate
+            sha: d3c02e46f5674ad630bab5bfbf4d528947c4ebb1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify exact SHA
+        env:
+          EXPECTED_SHA: ${{ matrix.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git log -1 --format='%H %s'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+      - name: Install the same dependencies as package preflight
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install flake8 pytest
+          python -m pip install -r requirements.txt
+          python -m pip install -e . --no-deps
+      - name: Run full collection and report the first failing test
+        run: timeout -k 10s 90s pytest tests/ -xq --tb=short
