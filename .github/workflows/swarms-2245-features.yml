@@ -1,0 +1,51 @@
+name: Swarms 2245 main features preflight
+
+on:
+  push:
+    branches: [validation/swarms-2245]
+    paths: ['.github/workflows/swarms-2245-features.yml']
+
+permissions:
+  contents: read
+
+env:
+  LITELLM_LOCAL_MODEL_COST_MAP: "True"
+  WORKSPACE_DIR: "${{ github.workspace }}/agent_workspace"
+  SWARMS_TELEMETRY_ON: "false"
+  POETRY_VIRTUALENVS_IN_PROJECT: "true"
+
+jobs:
+  features:
+    name: Main features (${{ matrix.check }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [script, coverage]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: d3c02e46f5674ad630bab5bfbf4d528947c4ebb1
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify candidate and upstream base
+        run: |
+          test "$(git rev-parse HEAD)" = d3c02e46f5674ad630bab5bfbf4d528947c4ebb1
+          test "$(git rev-parse HEAD^)" = ede948e304dfb78e97e84905600605a0b42ca733
+          git log -2 --format='%H %s'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+      - name: Install Poetry and project
+        run: |
+          python -m pip install poetry
+          poetry install --with test
+      - name: Run upstream integration entry point
+        if: matrix.check == 'script'
+        run: timeout -k 10s 150s poetry run python tests/test_main_features.py
+      - name: Run upstream pytest coverage check
+        if: matrix.check == 'coverage'
+        run: |
+          poetry run python -m pip install pytest-cov
+          timeout -k 10s 180s poetry run pytest tests/test_main_features.py --cov=swarms --cov-report=xml --cov-report=term
