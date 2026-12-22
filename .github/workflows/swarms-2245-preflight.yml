@@ -1,0 +1,120 @@
+name: Swarms 2245 framework preflight
+
+on:
+  push:
+    branches: [validation/swarms-2245]
+    paths: ['.github/workflows/swarms-2245-preflight.yml']
+
+permissions:
+  contents: read
+
+env:
+  LITELLM_LOCAL_MODEL_COST_MAP: "True"
+  WORKSPACE_DIR: "${{ github.workspace }}/agent_workspace"
+  SWARMS_TELEMETRY_ON: "false"
+
+jobs:
+  package:
+    name: Package and tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: d3c02e46f5674ad630bab5bfbf4d528947c4ebb1
+          fetch-depth: 2
+          persist-credentials: false
+      - &verify
+        name: Verify candidate and upstream base
+        run: |
+          test "$(git rev-parse HEAD)" = d3c02e46f5674ad630bab5bfbf4d528947c4ebb1
+          test "$(git rev-parse HEAD^)" = ede948e304dfb78e97e84905600605a0b42ca733
+          git log -2 --format='%H %s'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install package workflow dependencies
+        id: install
+        run: |
+          python --version
+          python -m pip install --upgrade pip
+          python -m pip install flake8 pytest
+          python -m pip install -r requirements.txt
+          python -m pip install -e . --no-deps
+      - name: Strict Flake8
+        if: steps.install.outcome == 'success'
+        run: flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+      - name: Advisory Flake8
+        if: steps.install.outcome == 'success'
+        run: flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+      - name: Debate regressions and related offline tests
+        if: steps.install.outcome == 'success'
+        run: |
+          pytest -q tests/utils/test_history_output_formatter.py tests/structs/test_one_on_one_debate.py \
+            -k 'history_output_formatter or forwards_the_answer or empty_agents or none_agents or reruns_from_a_clean_history or debate_transcript'
+      - name: Full package pytest suite
+        if: steps.install.outcome == 'success'
+        run: timeout -k 10s 180s pytest -q -ra
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: d3c02e46f5674ad630bab5bfbf4d528947c4ebb1
+          fetch-depth: 2
+          persist-credentials: false
+      - *verify
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+      - name: Install upstream lint pins
+        id: install
+        run: python -m pip install black==24.2.0 ruff==0.2.1
+      - name: Black
+        if: steps.install.outcome == 'success'
+        run: black . --check --diff
+      - name: Ruff on changed files
+        if: steps.install.outcome == 'success'
+        run: ruff check swarms/structs/deep_discussion.py swarms/structs/multi_agent_debates.py tests/structs/test_one_on_one_debate.py
+      - name: Repository-wide Ruff
+        if: steps.install.outcome == 'success'
+        run: ruff check .
+
+  poetry:
+    name: Poetry tests and main features
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      POETRY_VIRTUALENVS_IN_PROJECT: 'true'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: d3c02e46f5674ad630bab5bfbf4d528947c4ebb1
+          fetch-depth: 2
+          persist-credentials: false
+      - *verify
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+      - name: Install Poetry and project
+        id: install
+        run: |
+          python -m pip install poetry
+          poetry install --with test
+      - name: Poetry pytest suite
+        if: steps.install.outcome == 'success'
+        run: timeout -k 10s 180s poetry run pytest tests/ -q -ra
+      - name: Main features without upstream provider credentials
+        if: steps.install.outcome == 'success'
+        run: timeout -k 10s 100s poetry run python tests/test_main_features.py
+      - name: Main features coverage without upstream provider credentials
+        if: steps.install.outcome == 'success'
+        run: |
+          poetry run python -m pip install pytest-cov
+          timeout -k 10s 120s poetry run pytest tests/test_main_features.py --cov=swarms --cov-report=xml --cov-report=term
