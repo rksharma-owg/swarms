@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 from loguru import logger
 
@@ -641,6 +644,41 @@ def test_one_on_one_debate_class_multiple_loops(
             f"Failed to test OneOnOneDebate multiple loops: {e}"
         )
         raise
+
+
+@pytest.mark.parametrize("api", ["function", "class"])
+@pytest.mark.parametrize(
+    "turns, options, expected",
+    [
+        (1, {}, "A: opening"),
+        (2, {}, "A: opening\n\nB: rebuttal"),
+        (2, {"output_type": "str-all-except-first"}, "rebuttal"),
+        (
+            2,
+            {"output_type": "dict"},
+            [
+                {"role": "A", "content": "opening"},
+                {"role": "B", "content": "rebuttal"},
+            ],
+        ),
+    ],
+)
+def test_debate_transcript(
+    api: str, turns: int, options: dict, expected: object
+) -> None:
+    """Keep the opening reply unless the requested format omits it."""
+    agents = [
+        SimpleNamespace(agent_name=name, run=Mock(return_value=reply))
+        for name, reply in [("A", "opening"), ("B", "rebuttal")]
+    ]
+    kwargs = dict(agents=agents, max_loops=turns, **options)
+
+    if api == "function":
+        result = one_on_one_debate(task="topic", **kwargs)
+    else:
+        result = OneOnOneDebate(**kwargs).run("topic")
+
+    assert result == expected
 
 
 def test_one_on_one_debate_forwards_the_answer_not_the_transcript():
